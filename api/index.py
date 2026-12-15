@@ -4,7 +4,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from google import genai
 from google.genai import types
-
+import httpx
+from urllib.parse import quote
+from fastapi.responses import Response
 app = FastAPI()
 
 # Allows your JIVEAI website and mobile app to talk to this API
@@ -73,6 +75,59 @@ def chat_with_jiveai(request: ChatRequest):
         return {"reply": response.text}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+class ImageRequest(BaseModel):
+    prompt: str
+
+@app.post("/generate-image")
+def generate_image(request: ImageRequest):
+    pollinations_key = os.environ.get("POLLINATIONS_API_KEY")
+
+    if not pollinations_key:
+        raise HTTPException(
+            status_code=500,
+            detail="POLLINATIONS_API_KEY is missing."
+        )
+
+    if not request.prompt.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter an image prompt."
+        )
+
+    image_url = (
+        "https://gen.pollinations.ai/image/"
+        + quote(request.prompt)
+        + "?model=flux&width=1024&height=1024"
+    )
+
+    try:
+        result = httpx.get(
+            image_url,
+            headers={
+                "Authorization": f"Bearer {pollinations_key}"
+            },
+            timeout=120
+        )
+        result.raise_for_status()
+
+        return Response(
+            content=result.content,
+            media_type=result.headers.get(
+                "content-type", "image/jpeg"
+            )
+        )
+
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(
+            status_code=e.response.status_code,
+            detail="Image generation provider returned an error."
+        )
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Image generation failed. Please try again."
+        )
 
 @app.post("/reset")
 def reset_memory(request: ResetRequest):
