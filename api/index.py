@@ -1,0 +1,80 @@
+import os
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from google import genai
+from google.genai import types
+
+app = FastAPI()
+
+# Allows your JIVEAI website and mobile app to talk to this API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Securely loads your secret key from Vercel
+API_KEY = os.environ.get("GEMINI_API_KEY")
+client = genai.Client(api_key=API_KEY)
+
+# Stores temporary conversation memory for each user
+chat_memory = {}
+
+class ChatRequest(BaseModel):
+    user_id: str = "default_user"
+    message: str
+
+class ResetRequest(BaseModel):
+    user_id: str = "default_user"
+
+@app.get("/")
+def home():
+    return {"status": "JIVEAI API is online and running fast!"}
+
+@app.post("/chat")
+def chat_with_jiveai(request: ChatRequest):
+    if not API_KEY:
+        raise HTTPException(status_code=500, detail="GEMINI_API_KEY is missing on the server.")
+
+    # Create a memory list for new users
+    if request.user_id not in chat_memory:
+        chat_memory[request.user_id] = []
+
+    # Add the user's new message to their memory
+    chat_memory[request.user_id].append(
+        types.Content(role="user", parts=[types.Part.from_text(text=request.message)])
+    )
+
+    # Keep only the last 10 messages so responses stay super fast
+    recent_history = chat_memory[request.user_id][-10:]
+
+    try:
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=recent_history,
+            config=types.GenerateContentConfig(
+                system_instruction=(
+                    "You are JIVEAI, a fast, accurate, and intelligent AI assistant "
+                    "created by Shaurya Chaurasia. Give clear, helpful, and factually "
+                    "accurate answers."
+                ),
+                temperature=0.7,
+            )
+        )
+
+        # Save JIVEAI's answer into memory for the next turn
+        chat_memory[request.user_id].append(
+            types.Content(role="model", parts=[types.Part.from_text(text=response.text)])
+        )
+
+        return {"reply": response.text}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/reset")
+def reset_memory(request: ResetRequest):
+    chat_memory[request.user_id] = []
+    return {"status": "Chat memory cleared!"}
